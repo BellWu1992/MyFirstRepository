@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>接苹果3 - 简单 HTML5 游戏</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root { --bg:#f0f8ff; --panel:#ffffffcc; --accent:#e63946; --text:#222; }
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(#a8dadc,#f1faee);color:var(--text);}
+    .wrap{width:900px;max-width:96vw;background:var(--panel);box-shadow:0 8px 24px rgba(0,0,0,.12);border-radius:10px;overflow:hidden;}
+    header{padding:12px 18px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(90deg,#fff,#f8f9fa);border-bottom:1px solid #eee;}
+    header h1{margin:0;font-size:18px;}
+    #hud{display:flex;gap:12px;align-items:center;font-weight:600;}
+    #gameContainer{position:relative;background:linear-gradient(#8ecae6,#219ebc);height:600px;}
+    canvas{display:block;width:100%;height:100%;}
+    .overlay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(255,255,255,.9);padding:18px;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.15);text-align:center;}
+    .btn{display:inline-block;padding:8px 14px;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;border:none;cursor:pointer;}
+    .small{font-size:14px;color:#555;margin-top:8px;}
+    footer{padding:10px 18px;font-size:13px;color:#444;border-top:1px solid #eee;}
+    @media (max-width:520px){ header h1{font-size:16px} #gameContainer{height:420px} }
+  </style>
+</head>
+<body>
+  <div class="wrap" role="application" aria-label="接苹果小游戏">
+    <header>
+      <h1>接苹果 - Catch the Apples</h1>
+      <div id="hud">
+        <div>分数: <span id="score">0</span></div>
+        <div>生命: <span id="lives">3</span></div>
+        <div>等级: <span id="level">1</span></div>
+      </div>
+    </header>
+
+    <div id="gameContainer">
+      <canvas id="gameCanvas" width="900" height="600"></canvas>
+
+      <div id="startOverlay" class="overlay" style="display:block;">
+        <h2>接苹果</h2>
+        <p class="small">用左右方向键、A/D 或鼠标 / 触摸移动篮子。接到苹果得分，漏掉会失去生命。通过屏幕空间单指拖动在移动设备上控制。</p>
+        <button id="startBtn" class="btn">开始游戏</button>
+        <div class="small">按空格可暂停 / 继续</div>
+      </div>
+
+      <div id="gameOverOverlay" class="overlay" style="display:none;">
+        <h2>游戏结束</h2>
+        <p id="finalScore" style="font-size:18px;margin:8px 0"></p>
+        <button id="restartBtn" class="btn">再玩一次</button>
+      </div>
+    </div>
+
+    <footer>
+      小提示：可以扩展更多道具、关卡、音效和本地排行榜。代码很短，便于修改。
+    </footer>
+  </div>
+
+  <script>
+  (function(){
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+    const startOverlay = document.getElementById('startOverlay');
+    const startBtn = document.getElementById('startBtn');
+    const gameOverOverlay = document.getElementById('gameOverOverlay');
+    const finalScore = document.getElementById('finalScore');
+    const restartBtn = document.getElementById('restartBtn');
+
+    let W = canvas.width, H = canvas.height;
+    function resizeCanvas() {
+      // keep internal resolution, but fit to container
+      const rect = canvas.getBoundingClientRect();
+      canvas.style.width = rect.width + 'px';
+      canvas.style.height = rect.height + 'px';
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Game state
+    let player = { x: W/2-60, y: H-70, w:120, h:40, speed: 8 };
+    let apples = []; // {x,y,r,spd}
+    let spawnTimer = 0;
+    let spawnInterval = 900; // ms
+    let lastTime = performance.now();
+    let score = 0;
+    let lives = 3;
+    let level = 1;
+    let running = false;
+    let paused = false;
+    let touchActive = false;
+
+    function startGame() {
+      apples = [];
+      spawnTimer = 0;
+      lastTime = performance.now();
+      score = 0;
+      lives = 3;
+      level = 1;
+      running = true;
+      paused = false;
+      player.x = W/2 - player.w/2;
+      updateHUD();
+      startOverlay.style.display = 'none';
+      gameOverOverlay.style.display = 'none';
+      requestAnimationFrame(loop);
+    }
+
+    function gameOver() {
+      running = false;
+      finalScore.textContent = '最终得分：' + score;
+      gameOverOverlay.style.display = 'block';
+    }
+
+    function updateHUD() {
+      scoreEl.textContent = score;
+      livesEl.textContent = lives;
+      levelEl.textContent = level;
+    }
+
+    function spawnApple() {
+      const r = 14 + Math.random()*8;
+      const x = r + Math.random() * (W - 2*r);
+      // speed increases with level and some randomness
+      const spd = 80 + Math.random()*60 + (level-1)*20;
+      apples.push({ x, y: -r*2, r, spd });
+    }
+
+    function rectCircleCollide(rx, ry, rw, rh, cx, cy, cr) {
+      // find closest point
+      const closestX = Math.max(rx, Math.min(cx, rx+rw));
+      const closestY = Math.max(ry, Math.min(cy, ry+rh));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return (dx*dx + dy*dy) <= cr*cr;
+    }
+
+    // Controls
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      if (e.code === 'Space') { paused = !paused; e.preventDefault(); return; }
+      keys[e.key.toLowerCase()] = true;
+    });
+    window.addEventListener('keyup', e => {
+      keys[e.key.toLowerCase()] = false;
+    });
+
+    // Mouse move to control player
+    canvas.addEventListener('mousemove', e => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+      player.x = mx - player.w/2;
+      clampPlayer();
+    });
+
+    // Touch
+    canvas.addEventListener('touchstart', e => {
+      touchActive = true;
+      const t = e.touches[0];
+      moveToTouch(t);
+      e.preventDefault();
+    }, {passive:false});
+    canvas.addEventListener('touchmove', e => {
+      if (!touchActive) return;
+      moveToTouch(e.touches[0]);
+      e.preventDefault();
+    }, {passive:false});
+    canvas.addEventListener('touchend', e => { touchActive = false; });
+
+    function moveToTouch(touch) {
+      const rect = canvas.getBoundingClientRect();
+      const mx = (touch.clientX - rect.left) * (canvas.width / rect.width);
+      player.x = mx - player.w/2;
+      clampPlayer();
+    }
+
+    function clampPlayer() {
+      if (player.x < 0) player.x = 0;
+      if (player.x + player.w > W) player.x = W - player.w;
+    }
+
+    function loop(now) {
+      if (!running) return;
+      const dt = Math.min(40, now - lastTime); // ms
+      lastTime = now;
+      if (!paused) {
+        update(dt/1000);
+      }
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    function update(dt) {
+      // spawn logic
+      spawnTimer += dt*1000;
+      // spawn faster as level grows
+      const effectiveInterval = Math.max(350, spawnInterval - (level-1)*100);
+      if (spawnTimer >= effectiveInterval) {
+        spawnTimer = 0;
+        spawnApple();
+      }
+
+      // keyboard movement
+      if (keys['arrowleft'] || keys['a']) player.x -= player.speed * 1.2;
+      if (keys['arrowright'] || keys['d']) player.x += player.speed * 1.2;
+      clampPlayer();
+
+      // apples update
+      for (let i = apples.length-1; i >= 0; i--) {
+        const a = apples[i];
+        a.y += a.spd * dt;
+        // collision with player basket
+        if (rectCircleCollide(player.x, player.y, player.w, player.h, a.x, a.y, a.r)) {
+          // caught
+          apples.splice(i,1);
+          score += 10;
+          // every 100 points increase level
+          const newLevel = Math.floor(score / 100) + 1;
+          if (newLevel > level) level = newLevel;
+          updateHUD();
+          continue;
+        }
+        // if passes bottom
+        if (a.y - a.r > H) {
+          apples.splice(i,1);
+          lives -= 1;
+          updateHUD();
+          if (lives <= 0) {
+            gameOver();
+            return;
+          }
+        }
+      }
+    }
+
+    function drawBasket(x,y,w,h) {
+      // basket base
+      ctx.fillStyle = '#7f5539';
+      ctx.fillRect(x, y+8, w, h-8);
+      // rim
+      ctx.fillStyle = '#c27a5a';
+      ctx.fillRect(x-6, y, w+12, 12);
+      // decorative lines
+      ctx.strokeStyle = '#5a3a2a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x+10,y+6); ctx.lineTo(x+10,y+14);
+      ctx.moveTo(x+w-10,y+6); ctx.lineTo(x+w-10,y+14);
+      ctx.stroke();
+    }
+
+    function render() {
+      // clear
+      ctx.clearRect(0,0,W,H);
+
+      // background (simple sky + ground)
+      const g = ctx.createLinearGradient(0,0,0,H);
+      g.addColorStop(0, '#a6e1ff');
+      g.addColorStop(0.6, '#70c1d9');
+      g.addColorStop(1, '#2b7a78');
+      ctx.fillStyle = g;
+      ctx.fillRect(0,0,W,H);
+
+      // draw falling apples
+      for (const a of apples) {
+        // apple shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.15)';
+        ctx.beginPath();
+        ctx.ellipse(a.x+6, a.y + a.r + 8, a.r*0.8, a.r*0.35, 0, 0, Math.PI*2);
+        ctx.fill();
+
+        // apple body
+        ctx.fillStyle = '#e63946';
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r, 0, Math.PI*2);
+        ctx.fill();
+        // highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.beginPath();
+        ctx.ellipse(a.x - a.r*0.35, a.y - a.r*0.35, a.r*0.35, a.r*0.2, 0, 0, Math.PI*2);
+        ctx.fill();
+        // stem
+        ctx.strokeStyle = '#6b3f1f';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y - a.r);
+        ctx.lineTo(a.x, a.y - a.r - 10);
+        ctx.stroke();
+        // leaf
+        ctx.fillStyle = '#2a9d8f';
+        ctx.beginPath();
+        ctx.ellipse(a.x + 8, a.y - a.r - 6, 6, 4, -0.6, 0, Math.PI*2);
+        ctx.fill();
+      }
+
+      // draw player basket
+      drawBasket(player.x, player.y, player.w, player.h);
+
+      // top HUD overlay (score)
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(8,8,180,36);
+      ctx.fillStyle = '#fff';
+      ctx.font = '16px system-ui,Segoe UI,Arial';
+      ctx.fillText('分数: ' + score, 14,30);
+
+      // paused notice
+      if (paused) {
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(0,0,W,H);
+        ctx.fillStyle = '#fff';
+        ctx.font = '36px system-ui,Segoe UI,Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('已暂停', W/2, H/2);
+        ctx.textAlign = 'start';
+      }
+    }
+
+    // init sizes dependent on canvas internal resolution
+    function initSizes() {
+      W = canvas.width;
+      H = canvas.height;
+      player.y = H - 70;
+      clampPlayer();
+    }
+    initSizes();
+
+    // buttons
+    startBtn.addEventListener('click', () => { startGame(); });
+    restartBtn.addEventListener('click', () => { startGame(); });
+
+    // expose a quick keyboard help
+    window.addEventListener('keydown', e => {
+      if (e.key === 'p' || e.key === 'P') { paused = !paused; }
+    });
+
+    // draw initial screen
+    (function drawIntro(){
+      ctx.clearRect(0,0,W,H);
+      ctx.fillStyle = '#8ecae6';
+      ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = '#fff';
+      ctx.font = '28px system-ui,Segoe UI,Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('接苹果 - 点击开始', W/2, H/2 - 20);
+      ctx.font = '14px system-ui,Segoe UI,Arial';
+      ctx.fillText('用左右方向键 / 鼠标 / 触摸 控制篮子', W/2, H/2 + 10);
+      ctx.textAlign = 'start';
+    })();
+
+    // make canvas crisp on high-DPI displays
+    (function fixDPI(){
+      const dpr = window.devicePixelRatio || 1;
+      if (dpr !== 1) {
+        const styleW = canvas.clientWidth;
+        const styleH = canvas.clientHeight;
+        canvas.width = Math.max(300, Math.floor(styleW * dpr));
+        canvas.height = Math.max(200, Math.floor(styleH * dpr));
+        ctx.scale(dpr, dpr);
+        initSizes();
+        resizeCanvas();
+      }
+    })();
+
+  })();
+  </script>
+</body>
+</html>
