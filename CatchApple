@@ -350,15 +350,26 @@
     // make canvas crisp on high-DPI displays
     (function fixDPI(){
       const dpr = window.devicePixelRatio || 1;
-      if (dpr !== 1) {
-        const styleW = canvas.clientWidth;
-        const styleH = canvas.clientHeight;
-        canvas.width = Math.max(300, Math.floor(styleW * dpr));
-        canvas.height = Math.max(200, Math.floor(styleH * dpr));
-        ctx.scale(dpr, dpr);
-        initSizes();
-        resizeCanvas();
-      }
+      // 使用画布的 CSS 尺寸（clientWidth/clientHeight）作为“逻辑”像素尺寸
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(300, Math.floor(rect.width));
+      const cssH = Math.max(200, Math.floor(rect.height));
+    
+      // 保持 CSS 大小（用于布局）
+      canvas.style.width = cssW + 'px';
+      canvas.style.height = cssH + 'px';
+    
+      // 设置内部像素尺寸为 CSS 尺寸 * DPR
+      canvas.width = Math.max(300, Math.floor(cssW * dpr));
+      canvas.height = Math.max(200, Math.floor(cssH * dpr));
+    
+      // 把上下文变换设置为 DPR 缩放（先重置变换以避免累积）
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    
+      // 让游戏使用 CSS 像素作为 W/H（这样所有逻辑位置都以 CSS 像素为单位）
+      W = cssW;
+      H = cssH;
+      initSizes();
     })();
 
   })();
